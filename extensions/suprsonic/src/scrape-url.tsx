@@ -1,0 +1,154 @@
+import {
+  Action,
+  ActionPanel,
+  Clipboard,
+  Detail,
+  Form,
+  Icon,
+  showToast,
+  Toast,
+} from "@raycast/api";
+import { usePromise } from "@raycast/utils";
+import { useState } from "react";
+import { ConnectView } from "./components/ConnectView";
+import { CreditsExhaustedView } from "./components/CreditsExhaustedView";
+import {
+  BillingLinks,
+  callAgent,
+  resolveApiKey,
+  SuprsonicApiError,
+} from "./lib/suprsonic";
+
+interface ScrapeResult {
+  markdown?: string;
+  content?: string;
+  html?: string;
+  title?: string;
+}
+
+export default function ScrapeUrlCommand() {
+  const {
+    data: apiKey,
+    isLoading: checkingKey,
+    revalidate,
+  } = usePromise(resolveApiKey, []);
+  const { data: clipboardText } = usePromise(async () => {
+    const text = (await Clipboard.readText())?.trim() || "";
+    return /^https?:\/\//i.test(text) ? text : "";
+  }, []);
+
+  const [isLoading, setIsLoading] = useState(false);
+  const [resultMd, setResultMd] = useState<string | null>(null);
+  const [lastUrl, setLastUrl] = useState("");
+  const [billingErr, setBillingErr] = useState<{
+    message: string;
+    links?: BillingLinks;
+  } | null>(null);
+
+  if (!checkingKey && !apiKey) {
+    return <ConnectView onConnected={revalidate} />;
+  }
+
+  if (billingErr) {
+    return (
+      <CreditsExhaustedView
+        message={billingErr.message}
+        links={billingErr.links}
+        onRetry={() => setBillingErr(null)}
+      />
+    );
+  }
+
+  async function handleSubmit(values: { url: string; mode: string }) {
+    const url = values.url.trim();
+    if (!/^https?:\/\//i.test(url)) {
+      await showToast({
+        style: Toast.Style.Failure,
+        title: "Enter a valid http:// or https:// URL",
+      });
+      return;
+    }
+    setIsLoading(true);
+    setLastUrl(url);
+    try {
+      const toast = await showToast({
+        style: Toast.Style.Animated,
+        title: "Scraping webpage to Markdown...",
+      });
+      const params: Record<string, unknown> = { url, output: "markdown" };
+      if (values.mode !== "auto") params.mode = values.mode;
+      const { data } = await callAgent<ScrapeResult>("scrape", params);
+      const md =
+        data.markdown ||
+        data.content ||
+        data.html ||
+        JSON.stringify(data, null, 2);
+      setResultMd(md);
+      toast.style = Toast.Style.Success;
+      toast.title = "Scraped to Markdown";
+    } catch (err) {
+      if (err instanceof SuprsonicApiError && err.status === 402) {
+        setBillingErr({ message: err.message, links: err.billingLinks });
+        return;
+      }
+      await showToast({
+        style: Toast.Style.Failure,
+        title: "Scrape failed",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
+  if (resultMd !== null) {
+    return (
+      <Detail
+        markdown={resultMd}
+        navigationTitle={`Markdown: ${lastUrl}`}
+        actions={
+          <ActionPanel>
+            <Action.CopyToClipboard title="Copy Markdown" content={resultMd} />
+            <Action.Paste title="Paste Markdown" content={resultMd} />
+            <Action.OpenInBrowser title="Open Original URL" url={lastUrl} />
+            <Action
+              title="Scrape Another URL"
+              icon={Icon.Globe}
+              onAction={() => setResultMd(null)}
+            />
+          </ActionPanel>
+        }
+      />
+    );
+  }
+
+  return (
+    <Form
+      isLoading={checkingKey || isLoading}
+      actions={
+        <ActionPanel>
+          <Action.SubmitForm
+            title="Scrape to Markdown"
+            icon={Icon.Document}
+            onSubmit={handleSubmit}
+          />
+        </ActionPanel>
+      }
+    >
+      <Form.TextField
+        id="url"
+        title="Webpage URL"
+        placeholder="https://example.com/docs"
+        defaultValue={clipboardText || ""}
+      />
+      <Form.Dropdown id="mode" title="Rendering Mode" defaultValue="auto">
+        <Form.Dropdown.Item
+          value="auto"
+          title="Auto (Fast first, JS fallback)"
+        />
+        <Form.Dropdown.Item value="fast" title="Fast (1 credit)" />
+        <Form.Dropdown.Item value="thorough" title="Thorough JS / Anti-bot" />
+      </Form.Dropdown>
+    </Form>
+  );
+}
