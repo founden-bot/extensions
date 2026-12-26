@@ -32,10 +32,11 @@ export default function ScrapeUrlCommand() {
     isLoading: checkingKey,
     revalidate,
   } = usePromise(resolveApiKey, []);
-  const { data: clipboardText } = usePromise(async () => {
-    const text = (await Clipboard.readText())?.trim() || "";
-    return /^https?:\/\//i.test(text) ? text : "";
-  }, []);
+  const { data: clipboardText, isLoading: readingClipboard } =
+    usePromise(async () => {
+      const text = (await Clipboard.readText())?.trim() || "";
+      return /^https?:\/\//i.test(text) ? text : "";
+    }, []);
 
   const [isLoading, setIsLoading] = useState(false);
   const [resultMd, setResultMd] = useState<string | null>(null);
@@ -121,6 +122,9 @@ export default function ScrapeUrlCommand() {
       />
     );
   }
+
+  // A field takes its default once, when it first appears, so the form waits for the clipboard.
+  if (readingClipboard) return <Form isLoading />;
 
   return (
     <Form
