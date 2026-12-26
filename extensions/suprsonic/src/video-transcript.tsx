@@ -31,10 +31,11 @@ export default function VideoTranscriptCommand() {
     isLoading: checkingKey,
     revalidate,
   } = usePromise(resolveApiKey, []);
-  const { data: clipboardUrl } = usePromise(async () => {
-    const text = (await Clipboard.readText())?.trim() || "";
-    return /(youtube\.com|youtu\.be|tiktok\.com)/i.test(text) ? text : "";
-  }, []);
+  const { data: clipboardUrl, isLoading: readingClipboard } =
+    usePromise(async () => {
+      const text = (await Clipboard.readText())?.trim() || "";
+      return /(youtube\.com|youtu\.be|tiktok\.com)/i.test(text) ? text : "";
+    }, []);
 
   const [isLoading, setIsLoading] = useState(false);
   const [transcript, setTranscript] = useState<{
@@ -144,6 +145,9 @@ export default function VideoTranscriptCommand() {
       />
     );
   }
+
+  // A field takes its default once, when it first appears, so the form waits for the clipboard.
+  if (readingClipboard) return <Form isLoading />;
 
   return (
     <Form
